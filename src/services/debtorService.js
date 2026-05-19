@@ -2,6 +2,7 @@ import {
   collection, doc, addDoc, updateDoc, setDoc, getDocs, getDoc, deleteDoc,
   onSnapshot, serverTimestamp, query, orderBy, writeBatch
 } from 'firebase/firestore'
+import { accountService } from './accountService'
 
 const strip = ({ id: _id, ...rest }) => rest
 import { db } from './firebase'
@@ -116,6 +117,60 @@ export const debtorService = {
       paymentRef: paymentData.reference || '',
       enteredBy: uid,
     })
+  },
+
+  /**
+   * Atomic batch helper: add a single ledger entry to the debtor inside a
+   * caller-provided writeBatch. Returns the new running balance.
+   * NOTE: getLedger is awaited *before* the batch is committed; do not call
+   * twice for the same debtor in a single batch.
+   */
+  async addLedgerEntryToBatch(batch, debtorId, entry) {
+    const ledger      = await this.getLedger(debtorId)
+    const lastBalance = ledger.length > 0 ? ledger[ledger.length - 1].runningBalance || 0 : 0
+    let running       = lastBalance
+    if (entry.type === 'debit'  || entry.type === 'opening')  running = lastBalance + entry.amount
+    if (entry.type === 'credit' || entry.type === 'write-off') running = lastBalance - entry.amount
+
+    const entryRef = doc(collection(db, COL, debtorId, 'ledger'))
+    batch.set(entryRef, {
+      ...entry, runningBalance: running, date: serverTimestamp(),
+      ...(entry.type === 'debit' ? { billStatus: 'open', paidAmount: 0 } : {}),
+    })
+    const newStatus = running <= 0 ? (running < 0 ? 'credit' : 'settled') : 'active'
+    batch.set(doc(db, COL, debtorId), {
+      status: newStatus, lastTransactionDate: serverTimestamp(), currentBalance: running,
+    }, { merge: true })
+    return running
+  },
+
+  /**
+   * Receive a payment AND post the corresponding `in` entry to the chosen
+   * Cash/Bank/UPI account — both writes happen atomically in one batch.
+   * If accountId is null, falls back to old behaviour (no account leg).
+   */
+  async receivePaymentWithAccount(debtorId, accountId, paymentData, uid) {
+    if (!accountId) return this.receivePayment(debtorId, paymentData, uid)
+    const batch  = writeBatch(db)
+    const amount = Number(paymentData.amount)
+    await this.addLedgerEntryToBatch(batch, debtorId, {
+      type: 'credit',
+      description: `Payment — ${paymentData.mode}${paymentData.reference ? ` (Ref: ${paymentData.reference})` : ''}`,
+      amount,
+      paymentMode: paymentData.mode,
+      paymentRef:  paymentData.reference || '',
+      accountId,
+      enteredBy:   uid,
+    })
+    await accountService.addEntryToBatch(batch, accountId, {
+      direction: 'in',
+      description: `Receipt from debtor — ${paymentData.debtorName || debtorId}${paymentData.reference ? ` (Ref: ${paymentData.reference})` : ''}`,
+      amount,
+      relatedDebtorId: debtorId,
+      paymentMode: paymentData.mode,
+      enteredBy:   uid,
+    })
+    await batch.commit()
   },
 
   subscribeCallingLog(debtorId, callback, onError) {

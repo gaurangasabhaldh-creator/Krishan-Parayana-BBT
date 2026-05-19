@@ -6,10 +6,12 @@ const USER_TABS = [
   { id: 'inventory',  label: 'Inventory',  icon: '📦' },
   { id: 'sales',      label: 'Sales',      icon: '🧾' },
   { id: 'debtors',    label: 'Debtors',    icon: '👥' },
+  { id: 'suppliers',  label: 'Suppliers',  icon: '🏷️' },
   { id: 'aging',      label: 'Aging',      icon: '📊' },
 ]
 const ADMIN_TABS = [
-  { id: 'admin', label: 'Admin', icon: '🔐' },
+  { id: 'accounts', label: 'Accounts', icon: '💰' },
+  { id: 'admin',    label: 'Admin',    icon: '🔐' },
 ]
 
 export default function TabBar() {

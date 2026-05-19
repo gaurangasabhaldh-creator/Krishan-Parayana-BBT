@@ -9,6 +9,8 @@ import Dashboard from './components/dashboard/Dashboard'
 import InventoryManagement from './components/inventory/InventoryManagement'
 import SalesTab from './components/sales/SalesTab'
 import DebtorsTab from './components/debtors/DebtorsTab'
+import SuppliersTab from './components/suppliers/SuppliersTab'
+import AccountsTab from './components/accounts/AccountsTab'
 import AgingReport from './components/aging/AgingReport'
 import AdminLog from './components/admin/AdminLog'
 
@@ -18,8 +20,9 @@ function TabContent({ tab, isSuperAdmin }) {
     inventory: <InventoryManagement />,
     sales:     <SalesTab />,
     debtors:   <DebtorsTab />,
+    suppliers: <SuppliersTab />,
     aging:     <AgingReport />,
-    ...(isSuperAdmin ? { admin: <AdminLog /> } : {}),
+    ...(isSuperAdmin ? { accounts: <AccountsTab />, admin: <AdminLog /> } : {}),
   }
   return map[tab] || (
     <div className="flex-1 flex items-center justify-center p-8">

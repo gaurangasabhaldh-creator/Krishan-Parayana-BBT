@@ -3,6 +3,7 @@ import { useAuth } from '../../context/AuthContext'
 import { useApp } from '../../context/AppContext'
 import { inventoryService, ALL_CATEGORIES, CATEGORIES } from '../../services/inventoryService'
 import { receivingService } from '../../services/receivingService'
+import { supplierService } from '../../services/supplierService'
 import { auditService } from '../../services/auditService'
 import { useFirestoreSubscription } from '../../hooks/useFirestore'
 import { fmt } from '../../utils/formatters'
@@ -405,12 +406,14 @@ function StockInTab({ items, isSuperAdmin }) {
   const [itemId,      setItemId]      = useState('')
   const [qty,         setQty]         = useState('')
   const [costPerUnit, setCostPerUnit] = useState('')
-  const [supplier,    setSupplier]    = useState('')
+  const [supplierId,  setSupplierId]  = useState('')
+  const [supplier,    setSupplier]    = useState('')   // legacy free-text fallback when no supplier picked
   const [invoiceRef,  setInvoiceRef]  = useState('')
   const [notes,       setNotes]       = useState('')
   const [loading,     setLoading]     = useState(false)
 
-  const { data: entries } = useFirestoreSubscription((cb, e) => receivingService.subscribe(cb, e))
+  const { data: entries }   = useFirestoreSubscription((cb, e) => receivingService.subscribe(cb, e))
+  const { data: suppliers } = useFirestoreSubscription((cb, e) => supplierService.subscribe(cb, e))
   const selectedItem = items.find((i) => i.id === itemId)
 
   const handleSubmit = async () => {
@@ -418,14 +421,17 @@ function StockInTab({ items, isSuperAdmin }) {
     if (!qty || Number(qty) <= 0) { showToast('Enter valid quantity', 'error'); return }
     setLoading(true)
     try {
+      const chosenSupplier = suppliers.find((s) => s.id === supplierId)
       await receivingService.record({
         itemId, itemName: selectedItem.name,
         qtyReceived: Number(qty),
         costPerUnit: isSuperAdmin ? Number(costPerUnit || 0) : 0,
-        supplier, invoiceRef, notes,
+        supplierId: supplierId || null,
+        supplier:   chosenSupplier ? chosenSupplier.name : supplier,
+        invoiceRef, notes,
       }, user.uid, user.displayName || user.email)
-      showToast(`✓ ${qty} × ${selectedItem.name} received`, 'success')
-      setItemId(''); setQty(''); setCostPerUnit(''); setSupplier(''); setInvoiceRef(''); setNotes('')
+      showToast(`✓ ${qty} × ${selectedItem.name} received${chosenSupplier ? ` from ${chosenSupplier.name}` : ''}`, 'success')
+      setItemId(''); setQty(''); setCostPerUnit(''); setSupplierId(''); setSupplier(''); setInvoiceRef(''); setNotes('')
       setShowForm(false)
     } catch (err) { showToast(err.message, 'error') }
     finally { setLoading(false) }
@@ -476,9 +482,38 @@ function StockInTab({ items, isSuperAdmin }) {
                 )}
               </div>
             )}
-            <div>
-              <label className="label">Supplier Name</label>
-              <input value={supplier} onChange={(e)=>setSupplier(e.target.value)} className="input-field" placeholder="Optional" />
+            <div className="sm:col-span-2">
+              <label className="label">Supplier
+                {supplierId && <span className="text-success text-xs font-normal ml-1">— linked to ledger (purchase will be recorded as payable)</span>}
+                {!supplierId && supplier.trim() && <span className="text-ink-4 text-xs font-normal ml-1">— name only (not linked to ledger)</span>}
+              </label>
+              {supplierId ? (
+                <div className="flex items-center gap-2 px-3 py-2 rounded-xl border border-green-200 bg-success-lt">
+                  <span className="text-success text-base">🏷️</span>
+                  <span className="flex-1 text-ink font-semibold text-sm">
+                    {suppliers.find((s) => s.id === supplierId)?.name}
+                  </span>
+                  <button type="button" onClick={() => setSupplierId('')}
+                    className="text-ink-4 hover:text-danger text-sm">✕</button>
+                </div>
+              ) : suppliers.length > 0 ? (
+                <div className="grid grid-cols-2 gap-2">
+                  <select value="" onChange={(e) => { setSupplierId(e.target.value); setSupplier('') }}
+                    className="select-field text-sm">
+                    <option value="">— Pick registered supplier —</option>
+                    {suppliers.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}{(s.currentBalance || 0) > 0 ? ` (owe ${fmt.currency(s.currentBalance)})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                  <input value={supplier} onChange={(e) => setSupplier(e.target.value)}
+                    className="input-field text-sm" placeholder="…or type a one-off name" />
+                </div>
+              ) : (
+                <input value={supplier} onChange={(e) => setSupplier(e.target.value)}
+                  className="input-field text-sm" placeholder="Supplier name (no suppliers registered yet)" />
+              )}
             </div>
             <div>
               <label className="label">Invoice / Challan No.</label>
@@ -513,7 +548,10 @@ function StockInTab({ items, isSuperAdmin }) {
             <div key={e.id} className="flex items-start gap-3 px-4 py-3 border-b border-border-lt last:border-0 hover:bg-slate-50">
               <div className="w-9 h-9 rounded-xl bg-primary-lt border border-border-blue flex items-center justify-center text-lg shrink-0">📥</div>
               <div className="flex-1 min-w-0">
-                <p className="text-ink font-semibold text-sm">{e.itemName}</p>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <p className="text-ink font-semibold text-sm">{e.itemName}</p>
+                  {e.supplierId && <span className="badge badge-green text-xs">📒 ledger</span>}
+                </div>
                 <p className="text-ink-3 text-xs">{fmt.date(e.date)}{e.supplier ? ` · ${e.supplier}` : ''}{e.invoiceRef ? ` · #${e.invoiceRef}` : ''}</p>
               </div>
               <div className="text-right shrink-0">

@@ -9,6 +9,8 @@ import { PageLoader } from '../common/LoadingSpinner'
 import FirestoreRulesAlert from '../common/FirestoreRulesAlert'
 import { collection, getDocs } from 'firebase/firestore'
 import { db } from '../../services/firebase'
+import DayBook from './DayBook'
+import TrialBalance from './TrialBalance'
 
 /* ── User Management ─────────────────────────────────────────────── */
 function UserManagement() {
@@ -276,9 +278,11 @@ export default function AdminLog() {
   const filtered = auditLogs.filter((l) => filter === 'all' || l.actionType === filter)
 
   const VIEWS = [
-    { id: 'reports', l: '📊 Reports'   },
-    { id: 'audit',   l: '🔍 Audit Log' },
-    { id: 'users',   l: '👥 Users'     },
+    { id: 'reports',  l: '📊 Reports'      },
+    { id: 'daybook',  l: '📓 Day Book'     },
+    { id: 'trial',    l: '⚖ Trial Balance' },
+    { id: 'audit',    l: '🔍 Audit Log'    },
+    { id: 'users',    l: '👥 Users'        },
   ]
 
   return (
@@ -300,6 +304,8 @@ export default function AdminLog() {
 
       {view === 'users'   && <UserManagement />}
       {view === 'reports' && <FinancialYearReport />}
+      {view === 'daybook' && <DayBook />}
+      {view === 'trial'   && <TrialBalance />}
       {view === 'audit'   && (
         <>
           <div className="flex gap-2 flex-wrap">

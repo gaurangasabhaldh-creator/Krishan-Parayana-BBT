@@ -1,8 +1,10 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import Modal from '../common/Modal'
 import { useAuth } from '../../context/AuthContext'
 import { useApp } from '../../context/AppContext'
 import { debtorService } from '../../services/debtorService'
+import { accountService, modeToAccountId } from '../../services/accountService'
+import { useFirestoreSubscription } from '../../hooks/useFirestore'
 import { fmt } from '../../utils/formatters'
 
 const MODES = ['Cash', 'UPI', 'Bank Transfer', 'Other']
@@ -14,18 +16,35 @@ export default function ReceivePaymentModal({ isOpen, onClose, debtor }) {
   const [amount,    setAmount]    = useState('')
   const [mode,      setMode]      = useState('Cash')
   const [reference, setReference] = useState('')
+  const [accountId, setAccountId] = useState('')
   const [loading,   setLoading]   = useState(false)
 
+  // Auto-seed defaults & load accounts
+  const { data: accounts } = useFirestoreSubscription((cb, e) => accountService.subscribe(cb, e))
+  useEffect(() => { accountService.ensureDefaults() }, [])
+
+  // Auto-pick the matching account when mode changes
+  useEffect(() => {
+    if (!isOpen || accounts.length === 0) return
+    const defaultId = modeToAccountId(mode)
+    if (accounts.find((a) => a.id === defaultId)) setAccountId(defaultId)
+    else setAccountId(accounts[0].id)
+  }, [mode, accounts, isOpen])
+
   const outstanding = debtor?.currentBalance || 0
-  const needsRef = mode === 'UPI' || mode === 'Bank Transfer'
+  const needsRef    = mode === 'UPI' || mode === 'Bank Transfer'
 
   const handleConfirm = async () => {
     if (!amount || Number(amount) <= 0) { showToast('Enter a valid amount', 'error'); return }
     if (needsRef && !reference.trim()) { showToast(`Reference required for ${mode}`, 'error'); return }
+    if (!accountId) { showToast('Please select a deposit account', 'error'); return }
     setLoading(true)
     try {
-      await debtorService.receivePayment(debtor.id, { amount: Number(amount), mode, reference }, user.uid)
-      const msg = `🙏 Hare Krishna!\n\nPayment Received\nDevotee: ${debtor.name}\nAmount: ${fmt.currency(amount)}\nMode: ${mode}${reference ? `\nRef: ${reference}` : ''}\nDate: ${new Date().toLocaleDateString('en-IN')}\n\nRemaining Balance: ${fmt.currency(Math.max(0, outstanding - Number(amount)))}\n\nDas ka das 🙏`
+      await debtorService.receivePaymentWithAccount(debtor.id, accountId, {
+        amount: Number(amount), mode, reference, debtorName: debtor.name,
+      }, user.uid)
+      const acctName = accounts.find((a) => a.id === accountId)?.name || ''
+      const msg = `🙏 Hare Krishna!\n\nPayment Received\nDevotee: ${debtor.name}\nAmount: ${fmt.currency(amount)}\nMode: ${mode}${reference ? `\nRef: ${reference}` : ''}\nDeposited to: ${acctName}\nDate: ${new Date().toLocaleDateString('en-IN')}\n\nRemaining Balance: ${fmt.currency(Math.max(0, outstanding - Number(amount)))}\n\nDas ka das 🙏`
       showToast('Payment recorded', 'success')
       window.open(`https://wa.me/6280263642?text=${encodeURIComponent(msg)}`, '_blank')
       setAmount(''); setMode('Cash'); setReference(''); onClose()
@@ -81,6 +100,24 @@ export default function ReceivePaymentModal({ isOpen, onClose, debtor }) {
               ))}
             </div>
           </div>
+
+          {/* Account picker — what cash/bank account the money goes into */}
+          {accounts.length > 0 && (
+            <div>
+              <label className="label">Deposit into Account *</label>
+              <div className="grid grid-cols-3 gap-2">
+                {accounts.map((a) => (
+                  <button key={a.id} type="button" onClick={() => setAccountId(a.id)}
+                    className={`py-2 rounded-lg text-xs font-semibold border transition-all
+                      ${accountId === a.id ? 'bg-primary text-white border-primary shadow-sm' : 'bg-white border-border-lt text-ink-3 hover:border-primary'}`}>
+                    <span className="block text-base">{a.icon}</span>
+                    <span className="block">{a.name}</span>
+                  </button>
+                ))}
+              </div>
+              <p className="text-ink-4 text-xs mt-1">Money lands in the selected account ledger.</p>
+            </div>
+          )}
 
           {needsRef && (
             <div>

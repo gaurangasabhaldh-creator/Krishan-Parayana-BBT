@@ -4,6 +4,7 @@ import {
 } from 'firebase/firestore'
 import { db } from './firebase'
 import { debtorService } from './debtorService'
+import { accountService } from './accountService'
 import { auditService } from './auditService'
 
 const COL = 'transactions'
@@ -25,6 +26,9 @@ export const transactionService = {
   },
 
   async confirmSale(saleData, uid, displayName) {
+    // Ensure cash/bank/upi accounts exist before we try to post to them
+    if (saleData.saleType === 'cash') await accountService.ensureDefaults()
+
     const batch = writeBatch(db)
     const txnRef = doc(collection(db, COL))
 
@@ -44,6 +48,17 @@ export const transactionService = {
       batch.set(doc(db, 'inventory', item.skuId), {
         qty: increment(-item.qty), updatedAt: serverTimestamp(),
       }, { merge: true })
+    }
+
+    // Cash sale also posts to default Cash account (in same batch — atomic)
+    if (saleData.saleType === 'cash' && saleData.totalAmount > 0) {
+      await accountService.addEntryToBatch(batch, 'cash-in-hand', {
+        direction: 'in',
+        description: `Cash Sale — ${saleData.items.map((i) => `${i.name} ×${i.qty}`).join(', ')}`,
+        amount: saleData.totalAmount,
+        relatedTxnId: txnRef.id,
+        enteredBy: `${uid}|${displayName}`,
+      })
     }
 
     await batch.commit()
@@ -86,6 +101,16 @@ export const transactionService = {
       })
     }
 
+    // 2b. Reverse Cash account entry if it was a cash sale that hasn't been voided
+    if (wasCompleted && txn.saleType === 'cash' && txn.totalAmount > 0) {
+      await accountService.addEntry('cash-in-hand', {
+        direction: 'out',
+        description: `Cash sale deleted — reversal of ${(txn.items || []).map((i) => `${i.name} ×${i.qty}`).join(', ')}`,
+        amount: txn.totalAmount,
+        relatedTxnId: txnId,
+      })
+    }
+
     // 3. Delete the transaction document
     return deleteDoc(doc(db, COL, txnId))
   },
@@ -116,6 +141,26 @@ export const transactionService = {
       }, { merge: true })
     }
     await batch.commit()
+
+    // Reverse cash account entry for cash sales
+    if (txn.saleType === 'cash' && txn.totalAmount > 0) {
+      await accountService.addEntry('cash-in-hand', {
+        direction: 'out',
+        description: `Cash sale voided — ${reason || 'no reason'}`,
+        amount: txn.totalAmount,
+        relatedTxnId: txnId,
+      })
+    }
+    // Reverse debtor ledger for credit sales
+    if (txn.saleType === 'credit' && txn.debtorId && txn.totalAmount > 0) {
+      await debtorService.addLedgerEntry(txn.debtorId, {
+        type: 'credit',
+        description: `Transaction voided — reversal`,
+        amount: txn.totalAmount,
+        relatedTxnId: txnId,
+      })
+    }
+
     await auditService.log('VOID_TRANSACTION', txnId, txn, { ...txn, status: 'voided', voidReason: reason }, uid)
   },
 }
