@@ -2,11 +2,15 @@ import { useState, useEffect } from 'react'
 import { auditService } from '../../services/auditService'
 import { transactionService } from '../../services/transactionService'
 import { debtorService } from '../../services/debtorService'
+import { inventoryService } from '../../services/inventoryService'
 import { useFirestoreSubscription } from '../../hooks/useFirestore'
+import { useAuth } from '../../context/AuthContext'
+import { useApp } from '../../context/AppContext'
 import { fmt } from '../../utils/formatters'
 import { AGING_BUCKETS, computeAgingForDebtor } from '../../utils/agingUtils'
 import { PageLoader } from '../common/LoadingSpinner'
 import FirestoreRulesAlert from '../common/FirestoreRulesAlert'
+import ConfirmDialog from '../common/ConfirmDialog'
 import { collection, getDocs } from 'firebase/firestore'
 import { db } from '../../services/firebase'
 import DayBook from './DayBook'
@@ -257,11 +261,132 @@ function FinancialYearReport() {
   )
 }
 
+/* ── Reset Opening Stock ────────────────────────────────────────── */
+function ResetOpeningStock() {
+  const { user } = useAuth()
+  const { showToast } = useApp()
+  const [items, setItems] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [selectedId, setSelectedId] = useState('')
+  const [confirmAll, setConfirmAll] = useState(false)
+  const [confirmSingle, setConfirmSingle] = useState(false)
+  const [processing, setProcessing] = useState(false)
+
+  useEffect(() => {
+    inventoryService.getAll()
+      .then(setItems)
+      .catch(() => setItems([]))
+      .finally(() => setLoading(false))
+  }, [])
+
+  const itemsWithStock = items.filter((i) => i.qty > 0)
+  const selectedItem = items.find((i) => i.id === selectedId)
+
+  const handleResetAll = async () => {
+    setProcessing(true)
+    try {
+      const results = await inventoryService.resetAllStock()
+      for (const r of results) {
+        await auditService.log('STOCK_RESET', r.id, { qty: r.oldQty }, { qty: 0, scope: 'all' }, user.uid)
+      }
+      showToast(`Stock reset to 0 for ${results.length} product(s)`, 'success')
+      setItems((prev) => prev.map((i) => ({ ...i, qty: 0 })))
+    } catch (err) { showToast(err.message, 'error') }
+    finally { setProcessing(false); setConfirmAll(false) }
+  }
+
+  const handleResetSingle = async () => {
+    if (!selectedItem) return
+    setProcessing(true)
+    try {
+      const oldQty = selectedItem.qty
+      await inventoryService.resetStock(selectedItem.id)
+      await auditService.log('STOCK_RESET', selectedItem.id, { qty: oldQty }, { qty: 0, scope: 'single' }, user.uid)
+      showToast(`Stock reset to 0 for "${selectedItem.name}"`, 'success')
+      setItems((prev) => prev.map((i) => i.id === selectedId ? { ...i, qty: 0 } : i))
+      setSelectedId('')
+    } catch (err) { showToast(err.message, 'error') }
+    finally { setProcessing(false); setConfirmSingle(false) }
+  }
+
+  if (loading) return <div className="py-6 flex justify-center"><div className="w-6 h-6 border-2 border-primary/20 border-t-primary rounded-full animate-spin" /></div>
+
+  return (
+    <div className="space-y-5">
+      <div className="card-blue text-xs text-ink-3">
+        This will set the stock quantity to <strong>0</strong> for the selected product(s). This action is logged in the Audit Log. Sales history and other data remain unaffected.
+      </div>
+
+      {/* Reset All */}
+      <div className="card space-y-3">
+        <h4 className="font-body font-bold text-ink text-sm flex items-center gap-2">🗑️ Reset All Products</h4>
+        <p className="text-ink-3 text-xs">Set stock to 0 for every product in the inventory. Currently <strong>{itemsWithStock.length}</strong> product(s) have stock &gt; 0.</p>
+        <button
+          onClick={() => setConfirmAll(true)}
+          disabled={itemsWithStock.length === 0}
+          className="btn-danger text-sm px-4 disabled:opacity-40">
+          Reset Stock for All Products
+        </button>
+      </div>
+
+      {/* Reset Single */}
+      <div className="card space-y-3">
+        <h4 className="font-body font-bold text-ink text-sm flex items-center gap-2">📦 Reset Single Product</h4>
+        <p className="text-ink-3 text-xs">Select a product and reset its stock to 0.</p>
+        <div className="flex flex-col sm:flex-row gap-3">
+          <select
+            value={selectedId}
+            onChange={(e) => setSelectedId(e.target.value)}
+            className="select-field flex-1 text-sm">
+            <option value="">— Select a product —</option>
+            {items.map((i) => (
+              <option key={i.id} value={i.id}>
+                {i.name} (Stock: {i.qty})
+              </option>
+            ))}
+          </select>
+          <button
+            onClick={() => setConfirmSingle(true)}
+            disabled={!selectedId || (selectedItem && selectedItem.qty === 0)}
+            className="btn-danger text-sm px-4 disabled:opacity-40 shrink-0">
+            Reset Stock
+          </button>
+        </div>
+        {selectedItem && selectedItem.qty === 0 && (
+          <p className="text-warning text-xs">This product already has 0 stock.</p>
+        )}
+      </div>
+
+      <ConfirmDialog
+        isOpen={confirmAll}
+        onClose={() => setConfirmAll(false)}
+        onConfirm={handleResetAll}
+        title="Reset ALL Opening Stock?"
+        message={`This will set stock to 0 for ${itemsWithStock.length} product(s). This cannot be undone. Are you sure?`}
+        confirmLabel="Yes, Reset All"
+        danger
+        loading={processing}
+      />
+
+      <ConfirmDialog
+        isOpen={confirmSingle}
+        onClose={() => setConfirmSingle(false)}
+        onConfirm={handleResetSingle}
+        title="Reset Opening Stock?"
+        message={`Set stock to 0 for "${selectedItem?.name}" (current stock: ${selectedItem?.qty})? This cannot be undone.`}
+        confirmLabel="Yes, Reset"
+        danger
+        loading={processing}
+      />
+    </div>
+  )
+}
+
 /* ── Audit Log ───────────────────────────────────────────────────── */
 const ACTION_COLORS = {
   VOID_TRANSACTION: 'badge-red', STOCK_ADJUST: 'badge-amber',
   PRICE_CHANGE: 'badge-blue', BLOCK_DEBTOR: 'bg-orange-100 text-orange-700',
-  DELETE_TRANSACTION: 'badge-red',
+  DELETE_TRANSACTION: 'badge-red', STOCK_RESET: 'badge-red',
 }
 
 export default function AdminLog() {
@@ -278,11 +403,12 @@ export default function AdminLog() {
   const filtered = auditLogs.filter((l) => filter === 'all' || l.actionType === filter)
 
   const VIEWS = [
-    { id: 'reports',  l: '📊 Reports'      },
-    { id: 'daybook',  l: '📓 Day Book'     },
-    { id: 'trial',    l: '⚖ Trial Balance' },
-    { id: 'audit',    l: '🔍 Audit Log'    },
-    { id: 'users',    l: '👥 Users'        },
+    { id: 'reports',    l: '📊 Reports'       },
+    { id: 'daybook',    l: '📓 Day Book'      },
+    { id: 'trial',      l: '⚖ Trial Balance'  },
+    { id: 'audit',      l: '🔍 Audit Log'     },
+    { id: 'users',      l: '👥 Users'         },
+    { id: 'resetStock', l: '🗑️ Reset Stock'   },
   ]
 
   return (
@@ -302,8 +428,9 @@ export default function AdminLog() {
         </div>
       </div>
 
-      {view === 'users'   && <UserManagement />}
-      {view === 'reports' && <FinancialYearReport />}
+      {view === 'users'      && <UserManagement />}
+      {view === 'resetStock' && <ResetOpeningStock />}
+      {view === 'reports'    && <FinancialYearReport />}
       {view === 'daybook' && <DayBook />}
       {view === 'trial'   && <TrialBalance />}
       {view === 'audit'   && (

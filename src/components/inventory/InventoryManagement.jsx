@@ -144,6 +144,7 @@ function CatalogTab({ items, isSuperAdmin, onEdit, onAdjust }) {
   const [search,      setSearch]      = useState('')
   const [catGrp,      setCatGrp]      = useState('All')
   const [sort,        setSort]        = useState('name')
+  const [stockFilter, setStockFilter] = useState(null) // 'low' | 'out' | null
   const [showAdd,     setShowAdd]     = useState(false)
   const [editItem,    setEditItem]    = useState(null)   // full edit modal
   const [priceItem,   setPriceItem]   = useState(null)   // price+history panel
@@ -191,6 +192,12 @@ function CatalogTab({ items, isSuperAdmin, onEdit, onAdjust }) {
     .filter((i) => i.status !== 'inactive' || isSuperAdmin)
     .filter(matchesGroup)
     .filter((i) => !search || i.name.toLowerCase().includes(search.toLowerCase()) || i.subCategory?.toLowerCase().includes(search.toLowerCase()) || i.author?.toLowerCase().includes(search.toLowerCase()))
+    .filter((i) => {
+      if (!stockFilter) return true
+      if (stockFilter === 'low') return i.qty > 0 && i.qty <= (i.lowStockThreshold || 5)
+      if (stockFilter === 'out') return i.qty === 0
+      return true
+    })
     .sort(SORT_FNS[sort] || SORT_FNS.name)
 
   const active   = items.filter((i) => i.status === 'active')
@@ -208,13 +215,21 @@ function CatalogTab({ items, isSuperAdmin, onEdit, onAdjust }) {
           <p className="text-ink-3 text-xs font-medium">Total SKUs</p>
           <p className="font-bold text-primary text-2xl">{active.length}</p>
         </div>
-        <div className="card border-amber-200 bg-warning-lt text-center">
+        <div
+          onClick={() => setStockFilter(stockFilter === 'low' ? null : 'low')}
+          className={`card border-amber-200 bg-warning-lt text-center cursor-pointer transition-all hover:shadow-card-hover
+            ${stockFilter === 'low' ? 'ring-2 ring-amber-400 shadow-card-hover' : ''}`}>
           <p className="text-ink-3 text-xs font-medium">Low Stock</p>
           <p className="font-bold text-warning text-2xl">{lowStock.length}</p>
+          {stockFilter === 'low' && <p className="text-amber-600 text-xs font-semibold mt-1">Showing ✕</p>}
         </div>
-        <div className="card border-red-200 bg-danger-lt text-center">
+        <div
+          onClick={() => setStockFilter(stockFilter === 'out' ? null : 'out')}
+          className={`card border-red-200 bg-danger-lt text-center cursor-pointer transition-all hover:shadow-card-hover
+            ${stockFilter === 'out' ? 'ring-2 ring-red-400 shadow-card-hover' : ''}`}>
           <p className="text-ink-3 text-xs font-medium">Out of Stock</p>
           <p className="font-bold text-danger text-2xl">{outStock.length}</p>
+          {stockFilter === 'out' && <p className="text-red-600 text-xs font-semibold mt-1">Showing ✕</p>}
         </div>
         <div className="card text-center">
           <p className="text-ink-3 text-xs font-medium">Stock Value (MRP)</p>

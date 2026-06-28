@@ -78,6 +78,22 @@ export const inventoryService = {
   async incrementStock(id, qty) {
     return setDoc(doc(db, COL, id), { qty: increment(qty), updatedAt: serverTimestamp() }, { merge: true })
   },
+
+  async resetStock(id) {
+    return setDoc(doc(db, COL, id), { qty: 0, updatedAt: serverTimestamp() }, { merge: true })
+  },
+
+  async resetAllStock() {
+    const items = await this.getAll()
+    const results = []
+    for (const item of items) {
+      if (item.qty > 0) {
+        await this.resetStock(item.id)
+        results.push({ id: item.id, name: item.name, oldQty: item.qty })
+      }
+    }
+    return results
+  },
 }
 
 export const CATEGORIES = {
