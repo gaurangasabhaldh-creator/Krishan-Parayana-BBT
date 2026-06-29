@@ -81,7 +81,7 @@ export default function DebtorProfilePanel({ debtor, onClose }) {
   if (!debtor) return null
 
   const { buckets } = computeAgingForDebtor(ledger)
-  const hasOverdue  = (buckets.days90_120 || 0) + (buckets.days120plus || 0) > 0
+  const hasOverdue  = (buckets.days30plus || 0) > 0
   const balance     = debtor.currentBalance || 0
   const initials    = debtor.name.split(' ').slice(0, 2).map((w) => w[0]).join('').toUpperCase()
 

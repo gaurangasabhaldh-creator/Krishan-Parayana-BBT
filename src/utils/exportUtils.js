@@ -31,16 +31,15 @@ export function exportAgingToPDF(report, totals, totalOutstanding) {
   const tableData = report.map((r) => [
     r.debtor.name, r.debtor.phone,
     fmt.currency(r.balance),
-    fmt.currency(r.buckets.current),
-    fmt.currency(r.buckets.days30_60),
-    fmt.currency(r.buckets.days60_90),
-    fmt.currency(r.buckets.days90_120),
-    fmt.currency(r.buckets.days120plus),
+    fmt.currency(r.buckets.days0_7),
+    fmt.currency(r.buckets.days7_14),
+    fmt.currency(r.buckets.days14_30),
+    fmt.currency(r.buckets.days30plus),
   ])
 
   doc.autoTable({
     startY: doc.lastAutoTable.finalY + 10,
-    head: [['Debtor', 'Phone', 'Total', '0-30d', '30-60d', '60-90d', '90-120d', '120d+']],
+    head: [['Debtor', 'Phone', 'Total', '0-7d', '7-14d', '14-30d', '30d+']],
     body: tableData,
     theme: 'striped',
     headStyles: { fillColor: [18, 8, 0] },

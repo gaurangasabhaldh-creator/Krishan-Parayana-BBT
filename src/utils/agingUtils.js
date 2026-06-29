@@ -1,9 +1,8 @@
 export const AGING_BUCKETS = [
-  { key: 'current', label: 'Current', min: 0, max: 30, color: '#4A7C59', textColor: 'text-success' },
-  { key: 'days30_60', label: '30–60 Days', min: 31, max: 60, color: '#EAB308', textColor: 'text-yellow-400' },
-  { key: 'days60_90', label: '60–90 Days', min: 61, max: 90, color: '#F97316', textColor: 'text-orange-400' },
-  { key: 'days90_120', label: '90–120 Days', min: 91, max: 120, color: '#C4556A', textColor: 'text-danger' },
-  { key: 'days120plus', label: '120+ Days', min: 121, max: Infinity, color: '#EF4444', textColor: 'text-red-400' },
+  { key: 'days0_7',   label: '0–7 Days',   min: 0, max: 7,        color: '#4A7C59', textColor: 'text-success' },
+  { key: 'days7_14',  label: '7–14 Days',  min: 8, max: 14,       color: '#EAB308', textColor: 'text-yellow-400' },
+  { key: 'days14_30', label: '14–30 Days', min: 15, max: 30,      color: '#F97316', textColor: 'text-orange-400' },
+  { key: 'days30plus', label: '30+ Days',  min: 31, max: Infinity, color: '#EF4444', textColor: 'text-red-400' },
 ]
 
 export function computeAgingForDebtor(ledgerEntries) {
@@ -64,12 +63,12 @@ export function getBucketForDays(days) {
 }
 
 export function shouldBlockCreditSale(buckets) {
-  return (buckets.days90_120 || 0) + (buckets.days120plus || 0) > 0
+  return (buckets.days30plus || 0) > 0
 }
 
 export function getCreditWarningLevel(buckets) {
   if (shouldBlockCreditSale(buckets)) return 'block'
-  if ((buckets.days60_90 || 0) > 0) return 'orange'
-  if ((buckets.days30_60 || 0) > 0) return 'yellow'
+  if ((buckets.days14_30 || 0) > 0) return 'orange'
+  if ((buckets.days7_14 || 0) > 0) return 'yellow'
   return 'none'
 }

@@ -327,10 +327,10 @@ export default function SalesTab() {
   async function checkDebtor(id) {
     const ledger = await debtorService.getLedger(id)
     const { buckets } = computeAgingForDebtor(ledger)
-    const over90 = (buckets.days90_120 || 0) + (buckets.days120plus || 0)
-    if (over90 > 0) setWarning({ type: 'block', msg: `⛔ Overdue ${fmt.currency(over90)} (90+ days). ${isSuperAdmin ? 'Override active.' : 'Credit blocked.'}` })
-    else if (buckets.days60_90 > 0) setWarning({ type: 'orange', msg: `⚠ ${fmt.currency(buckets.days60_90)} overdue 60–90 days.` })
-    else if (buckets.days30_60 > 0) setWarning({ type: 'yellow', msg: `⚠ ${fmt.currency(buckets.days30_60)} overdue 30–60 days.` })
+    const over30 = (buckets.days30plus || 0)
+    if (over30 > 0) setWarning({ type: 'block', msg: `⛔ Overdue ${fmt.currency(over30)} (30+ days). ${isSuperAdmin ? 'Override active.' : 'Credit blocked.'}` })
+    else if (buckets.days14_30 > 0) setWarning({ type: 'orange', msg: `⚠ ${fmt.currency(buckets.days14_30)} overdue 14–30 days.` })
+    else if (buckets.days7_14 > 0) setWarning({ type: 'yellow', msg: `⚠ ${fmt.currency(buckets.days7_14)} overdue 7–14 days.` })
     else setWarning(null)
   }
 

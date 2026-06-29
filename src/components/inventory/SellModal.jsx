@@ -38,10 +38,10 @@ export default function SellModal({ isOpen, onClose, item }) {
   async function checkDebtorAging(id) {
     const ledger = await debtorService.getLedger(id)
     const { buckets } = computeAgingForDebtor(ledger)
-    const over90 = (buckets.days90_120 || 0) + (buckets.days120plus || 0)
-    if (over90 > 0) setDebtorWarning({ type: 'block', amount: over90 })
-    else if (buckets.days60_90 > 0) setDebtorWarning({ type: 'orange', amount: buckets.days60_90 })
-    else if (buckets.days30_60 > 0) setDebtorWarning({ type: 'yellow', amount: buckets.days30_60 })
+    const over30 = (buckets.days30plus || 0)
+    if (over30 > 0) setDebtorWarning({ type: 'block', amount: over30 })
+    else if (buckets.days14_30 > 0) setDebtorWarning({ type: 'orange', amount: buckets.days14_30 })
+    else if (buckets.days7_14 > 0) setDebtorWarning({ type: 'yellow', amount: buckets.days7_14 })
     else setDebtorWarning(null)
   }
 

@@ -8,11 +8,10 @@ import { PageLoader } from '../common/LoadingSpinner'
 import FirestoreRulesAlert from '../common/FirestoreRulesAlert'
 
 const BUCKET_CLR = {
-  current:     { card:'border-green-200 bg-success-lt', text:'text-success' },
-  days30_60:   { card:'border-amber-200 bg-warning-lt', text:'text-warning' },
-  days60_90:   { card:'border-orange-200 bg-orange-50', text:'text-orange-600' },
-  days90_120:  { card:'border-red-200 bg-danger-lt',   text:'text-danger' },
-  days120plus: { card:'border-red-300 bg-red-50',      text:'text-red-700' },
+  days0_7:    { card:'border-green-200 bg-success-lt', text:'text-success' },
+  days7_14:   { card:'border-amber-200 bg-warning-lt', text:'text-warning' },
+  days14_30:  { card:'border-orange-200 bg-orange-50', text:'text-orange-600' },
+  days30plus: { card:'border-red-300 bg-red-50',       text:'text-red-700' },
 }
 
 export default function AgingReport() {
