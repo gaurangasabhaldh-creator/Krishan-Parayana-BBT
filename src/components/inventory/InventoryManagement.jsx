@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useAuth } from '../../context/AuthContext'
 import { useApp } from '../../context/AppContext'
 import { inventoryService, ALL_CATEGORIES, CATEGORIES } from '../../services/inventoryService'
@@ -139,111 +139,254 @@ const CAT_GROUPS = {
 }
 
 /* ─── Catalog sub-tab ────────────────────────────────────────────── */
-function CatalogTab({ items, isSuperAdmin, onEdit, onAdjust }) {
+const GROUP_META = {
+  apparel:     { label: 'Apparel',     icon: '👘', iconBg: 'bg-blue-100',   border: 'border-blue-200',   bg: 'bg-blue-50',   textColor: 'text-blue-700'   },
+  accessories: { label: 'Accessories', icon: '📿', iconBg: 'bg-sky-100',    border: 'border-sky-200',    bg: 'bg-sky-50',    textColor: 'text-sky-700'    },
+  books:       { label: 'Books',       icon: '📚', iconBg: 'bg-violet-100', border: 'border-violet-200', bg: 'bg-violet-50', textColor: 'text-violet-700' },
+  other:       { label: 'Other',       icon: '📦', iconBg: 'bg-slate-100',  border: 'border-slate-200',  bg: 'bg-slate-50',  textColor: 'text-slate-600'  },
+}
+
+function CatalogTab({ items, isSuperAdmin, onAdjust }) {
   const { showToast } = useApp()
-  const [search,      setSearch]      = useState('')
-  const [catGrp,      setCatGrp]      = useState('All')
+  const [selGroup,    setSelGroup]    = useState(null)  // 'apparel' | 'accessories' | 'books' | 'other'
+  const [selPG,       setSelPG]       = useState(null)  // productGroup name
   const [sort,        setSort]        = useState('name')
-  const [stockFilter, setStockFilter] = useState(null) // 'low' | 'out' | null
+  const [stockFilter, setStockFilter] = useState(null)  // 'low' | 'out' | null
   const [showAdd,     setShowAdd]     = useState(false)
-  const [editItem,    setEditItem]    = useState(null)   // full edit modal
-  const [priceItem,   setPriceItem]   = useState(null)   // price+history panel
+  const [editItem,    setEditItem]    = useState(null)
+  const [priceItem,   setPriceItem]   = useState(null)
   const [confirmDel,  setConfirmDel]  = useState(null)
 
-  const handleDelete = async (item) => {
-    try {
-      await inventoryService.delete(item.id)
-      showToast(`${item.name} deleted`, 'success')
-      setConfirmDel(null)
-    } catch (err) { showToast(err.message, 'error') }
-  }
+  const resolveGroup = (i) => i.group === 'stationery' ? 'accessories' : (i.group || 'other')
+  const visible      = items.filter(i => i.status !== 'inactive' || isSuperAdmin)
+  const groupScoped  = selGroup ? visible.filter(i => resolveGroup(i) === selGroup) : visible
+  const pgScoped     = selPG    ? groupScoped.filter(i => (i.productGroup || i.name) === selPG) : groupScoped
 
+  const statsBase   = pgScoped
+  const activeStats = statsBase.filter(i => i.status === 'active')
+  const lowStock    = activeStats.filter(i => i.qty > 0 && i.qty <= (i.lowStockThreshold || 5))
+  const outStock    = activeStats.filter(i => i.qty === 0)
+  const totalMRP    = activeStats.reduce((s, i) => s + i.qty * (i.sellingPrice || 0), 0)
+
+  const handleDelete = async (item) => {
+    try { await inventoryService.delete(item.id); showToast(`${item.name} deleted`, 'success'); setConfirmDel(null) }
+    catch (err) { showToast(err.message, 'error') }
+  }
   const handleToggleActive = async (item) => {
     const next = item.status === 'active' ? 'inactive' : 'active'
-    try {
-      await inventoryService.setStatus(item.id, next)
-      showToast(`${item.name} marked ${next}`, 'success')
-    } catch (err) { showToast(err.message, 'error') }
+    try { await inventoryService.setStatus(item.id, next); showToast(`${item.name} marked ${next}`, 'success') }
+    catch (err) { showToast(err.message, 'error') }
   }
 
   const SORT_FNS = {
-    name:      (a, b) => a.name.localeCompare(b.name),
-    qty_desc:  (a, b) => b.qty - a.qty,
-    qty_asc:   (a, b) => a.qty - b.qty,
-    value_desc:(a, b) => (b.qty * b.sellingPrice) - (a.qty * a.sellingPrice),
-    price_desc:(a, b) => b.sellingPrice - a.sellingPrice,
+    name:       (a, b) => a.name.localeCompare(b.name),
+    qty_desc:   (a, b) => b.qty - a.qty,
+    qty_asc:    (a, b) => a.qty - b.qty,
+    value_desc: (a, b) => (b.qty*(b.sellingPrice||0)) - (a.qty*(a.sellingPrice||0)),
+    price_desc: (a, b) => (b.sellingPrice||0) - (a.sellingPrice||0),
   }
 
-  const catList = CAT_GROUPS[catGrp]
-  const resolvedGroup = (i) => {
-    if (i.group === 'stationery') return 'accessories' // legacy migration
-    return i.group || ''
+  // navStack holds the state to restore on each back-press (ref so popstate always reads fresh value)
+  const navStack = useRef([])
+
+  const goGroup = (g) => {
+    history.pushState(null, '')
+    navStack.current.push({ group: null, pg: null })
+    setSelGroup(g); setSelPG(null); setStockFilter(null)
   }
-  const matchesGroup = (i) => {
-    if (!catList && catGrp !== 'Other') return true
-    const g = resolvedGroup(i)
-    if (catGrp === 'Apparel')     return g === 'apparel' || catList?.includes(i.category)
-    if (catGrp === 'Accessories') return g === 'accessories' || catList?.includes(i.category)
-    if (catGrp === 'Books')       return g === 'books' || catList?.includes(i.category)
-    if (catGrp === 'Other')       return g === 'other' || (!g && !catList?.includes(i.category) && !CATEGORIES.BOOKS.includes(i.category))
-    return true
+  const goPG = (pg) => {
+    history.pushState(null, '')
+    navStack.current.push({ group: selGroup, pg: null })
+    setSelPG(pg); setStockFilter(null)
   }
-  const filtered = items
-    .filter((i) => i.status !== 'inactive' || isSuperAdmin)
-    .filter(matchesGroup)
-    .filter((i) => !search || i.name.toLowerCase().includes(search.toLowerCase()) || i.subCategory?.toLowerCase().includes(search.toLowerCase()) || i.author?.toLowerCase().includes(search.toLowerCase()))
-    .filter((i) => {
+  const goBack = (targetLevel) => {
+    const currentLevel = selPG ? 2 : selGroup ? 1 : 0
+    const steps = currentLevel - targetLevel
+    if (steps > 0) history.go(-steps) // popstate handler will restore state
+  }
+
+  useEffect(() => {
+    const onPop = () => {
+      const prev = navStack.current.pop()
+      if (prev !== undefined) {
+        setSelGroup(prev.group)
+        setSelPG(prev.pg)
+        setStockFilter(null)
+      }
+    }
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
+
+  const meta = selGroup ? GROUP_META[selGroup] : null
+
+  // ── Shared: stats strip ───────────────────────────────────────────
+  const StatsStrip = (
+    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+      <div className="card bg-primary-lt border-border-blue text-center">
+        <p className="text-ink-3 text-xs font-medium">Total SKUs</p>
+        <p className="font-bold text-primary text-2xl">{activeStats.length}</p>
+      </div>
+      <div onClick={() => setStockFilter(stockFilter === 'low' ? null : 'low')}
+        className={`card border-amber-200 bg-warning-lt text-center cursor-pointer transition-all hover:shadow-card-hover
+          ${stockFilter === 'low' ? 'ring-2 ring-amber-400' : ''}`}>
+        <p className="text-ink-3 text-xs font-medium">Low Stock</p>
+        <p className="font-bold text-warning text-2xl">{lowStock.length}</p>
+        {stockFilter === 'low' && <p className="text-amber-600 text-xs font-semibold mt-1">Showing ✕</p>}
+      </div>
+      <div onClick={() => setStockFilter(stockFilter === 'out' ? null : 'out')}
+        className={`card border-red-200 bg-danger-lt text-center cursor-pointer transition-all hover:shadow-card-hover
+          ${stockFilter === 'out' ? 'ring-2 ring-red-400' : ''}`}>
+        <p className="text-ink-3 text-xs font-medium">Out of Stock</p>
+        <p className="font-bold text-danger text-2xl">{outStock.length}</p>
+        {stockFilter === 'out' && <p className="text-red-600 text-xs font-semibold mt-1">Showing ✕</p>}
+      </div>
+      <div className="card text-center">
+        <p className="text-ink-3 text-xs font-medium">Stock Value (MRP)</p>
+        <p className="font-bold text-ink text-lg">{fmt.currency(totalMRP)}</p>
+      </div>
+    </div>
+  )
+
+  // ── Shared: breadcrumb ────────────────────────────────────────────
+  const Breadcrumb = (selGroup || selPG) && (
+    <nav className="flex items-center gap-1.5 text-sm flex-wrap">
+      <button onClick={() => goBack(0)} className="text-primary hover:underline font-medium">All Categories</button>
+      {selGroup && <>
+        <span className="text-ink-4">›</span>
+        <button onClick={() => goBack(1)}
+          className={`flex items-center gap-1 ${selPG ? 'text-primary hover:underline' : 'text-ink font-semibold'}`}>
+          {meta.icon} {meta.label}
+        </button>
+      </>}
+      {selPG && <>
+        <span className="text-ink-4">›</span>
+        <span className="text-ink font-semibold">{selPG}</span>
+      </>}
+    </nav>
+  )
+
+  // ── Shared: modals ────────────────────────────────────────────────
+  const Modals = (
+    <>
+      <AddItemModal isOpen={showAdd || !!editItem} onClose={() => { setShowAdd(false); setEditItem(null) }} editItem={editItem} />
+      {priceItem && <PriceEditPanel item={priceItem} onClose={() => setPriceItem(null)} onFullEdit={() => { setEditItem(priceItem); setPriceItem(null) }} />}
+      {confirmDel && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-ink/40 backdrop-blur-sm">
+          <div className="bg-white rounded-modal shadow-modal border border-border-lt p-6 w-full max-w-sm animate-slide-up">
+            <h3 className="font-semibold text-ink text-base mb-1">Delete "{confirmDel.name}"?</h3>
+            <p className="text-ink-3 text-sm mb-4">This removes it from inventory permanently.</p>
+            <div className="flex gap-3">
+              <button onClick={() => setConfirmDel(null)} className="btn-secondary flex-1">Cancel</button>
+              <button onClick={() => handleDelete(confirmDel)} className="btn-danger flex-1">Delete</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  )
+
+  // ── Level 0: Category group cards ─────────────────────────────────
+  if (!selGroup) {
+    return (
+      <div className="space-y-4">
+        {StatsStrip}
+        {isSuperAdmin && (
+          <div className="flex justify-end">
+            <button onClick={() => setShowAdd(true)} className="btn-primary text-sm px-4">+ Add Product</button>
+          </div>
+        )}
+        <div className="grid grid-cols-2 gap-4">
+          {['apparel','accessories','books','other'].map(g => {
+            const m      = GROUP_META[g]
+            const gItems = visible.filter(i => resolveGroup(i) === g)
+            if (!gItems.length) return null
+            return (
+              <div key={g} onClick={() => goGroup(g)}
+                className={`card cursor-pointer hover:shadow-card-hover transition-all ${m.bg} ${m.border} active:scale-95 flex flex-col items-center justify-center py-4 gap-2`}>
+                <div className={`w-10 h-10 rounded-xl ${m.iconBg} flex items-center justify-center text-2xl`}>
+                  {m.icon}
+                </div>
+                <p className={`font-bold text-sm font-body ${m.textColor}`}>{m.label}</p>
+              </div>
+            )
+          })}
+        </div>
+        {Modals}
+      </div>
+    )
+  }
+
+  // ── Level 1: Product group cards within a category ─────────────────
+  if (!selPG) {
+    const pgNames = [...new Set(groupScoped.map(i => i.productGroup || i.name))].sort()
+    const filteredPGNames = pgNames.filter(pg => {
       if (!stockFilter) return true
-      if (stockFilter === 'low') return i.qty > 0 && i.qty <= (i.lowStockThreshold || 5)
+      const pgActive = groupScoped.filter(i => (i.productGroup || i.name) === pg && i.status === 'active')
+      if (stockFilter === 'low') return pgActive.some(i => i.qty > 0 && i.qty <= (i.lowStockThreshold||5))
+      if (stockFilter === 'out') return pgActive.some(i => i.qty === 0)
+      return true
+    })
+    return (
+      <div className="space-y-4">
+        {Breadcrumb}
+        {StatsStrip}
+        {isSuperAdmin && (
+          <div className="flex justify-end">
+            <button onClick={() => setShowAdd(true)} className="btn-primary text-sm px-4">+ Add Product</button>
+          </div>
+        )}
+        {filteredPGNames.length === 0 ? (
+          <div className="card text-center py-10 border-dashed">
+            <p className="text-ink-3 text-sm">No products match this filter.</p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+            {filteredPGNames.map(pg => {
+              const pgItems  = groupScoped.filter(i => (i.productGroup || i.name) === pg)
+              const pgActive = pgItems.filter(i => i.status === 'active')
+              const pgLow    = pgActive.filter(i => i.qty > 0 && i.qty <= (i.lowStockThreshold||5)).length
+              const pgOut    = pgActive.filter(i => i.qty === 0).length
+              const pgQty    = pgActive.reduce((s, i) => s + i.qty, 0)
+              const pgMRP    = pgActive.reduce((s, i) => s + i.qty * (i.sellingPrice||0), 0)
+              const variants = pgActive.length
+              const allOut   = pgOut === pgActive.length && pgActive.length > 0
+              return (
+                <div key={pg} onClick={() => goPG(pg)}
+                  className={`card cursor-pointer hover:shadow-card-hover transition-all active:scale-95
+                    ${allOut ? 'border-red-200 bg-red-50/40' : pgLow > 0 ? 'border-amber-200 bg-amber-50/20' : ''}`}>
+                  <div className={`w-10 h-10 rounded-xl ${meta.iconBg} flex items-center justify-center text-xl mb-2`}>
+                    {meta.icon}
+                  </div>
+                  <p className="font-semibold text-ink text-sm leading-tight">{pg}</p>
+                  <p className="text-ink-3 text-xs mt-1">{variants} variant{variants !== 1 ? 's' : ''} · {pgQty} units</p>
+                  <p className="text-ink-4 text-xs">{fmt.currency(pgMRP)}</p>
+                </div>
+              )
+            })}
+          </div>
+        )}
+        {Modals}
+      </div>
+    )
+  }
+
+  // ── Level 2: Items (variants) within a product group ───────────────
+  const filtered = pgScoped
+    .filter(i => {
+      if (!stockFilter) return true
+      if (stockFilter === 'low') return i.qty > 0 && i.qty <= (i.lowStockThreshold||5)
       if (stockFilter === 'out') return i.qty === 0
       return true
     })
     .sort(SORT_FNS[sort] || SORT_FNS.name)
 
-  const active   = items.filter((i) => i.status === 'active')
-  const lowStock = active.filter((i) => i.qty > 0 && i.qty <= (i.lowStockThreshold || 5))
-  const outStock = active.filter((i) => i.qty === 0)
-  const totalMRP = active.reduce((s, i) => s + i.qty * (i.sellingPrice || 0), 0)
-
-  const CAT_ICON = { Apparel: '👘', Accessories: '📿', Books: '📚', Stationery: '📄' }
-
   return (
     <div className="space-y-4">
-      {/* Stats strip */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <div className="card bg-primary-lt border-border-blue text-center">
-          <p className="text-ink-3 text-xs font-medium">Total SKUs</p>
-          <p className="font-bold text-primary text-2xl">{active.length}</p>
-        </div>
-        <div
-          onClick={() => setStockFilter(stockFilter === 'low' ? null : 'low')}
-          className={`card border-amber-200 bg-warning-lt text-center cursor-pointer transition-all hover:shadow-card-hover
-            ${stockFilter === 'low' ? 'ring-2 ring-amber-400 shadow-card-hover' : ''}`}>
-          <p className="text-ink-3 text-xs font-medium">Low Stock</p>
-          <p className="font-bold text-warning text-2xl">{lowStock.length}</p>
-          {stockFilter === 'low' && <p className="text-amber-600 text-xs font-semibold mt-1">Showing ✕</p>}
-        </div>
-        <div
-          onClick={() => setStockFilter(stockFilter === 'out' ? null : 'out')}
-          className={`card border-red-200 bg-danger-lt text-center cursor-pointer transition-all hover:shadow-card-hover
-            ${stockFilter === 'out' ? 'ring-2 ring-red-400 shadow-card-hover' : ''}`}>
-          <p className="text-ink-3 text-xs font-medium">Out of Stock</p>
-          <p className="font-bold text-danger text-2xl">{outStock.length}</p>
-          {stockFilter === 'out' && <p className="text-red-600 text-xs font-semibold mt-1">Showing ✕</p>}
-        </div>
-        <div className="card text-center">
-          <p className="text-ink-3 text-xs font-medium">Stock Value (MRP)</p>
-          <p className="font-bold text-ink text-lg">{fmt.currency(totalMRP)}</p>
-        </div>
-      </div>
+      {Breadcrumb}
+      {StatsStrip}
 
-      {/* Toolbar */}
-      <div className="flex flex-col sm:flex-row gap-3">
-        <div className="relative flex-1">
-          <span className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-4 text-sm">🔍</span>
-          <input value={search} onChange={(e) => setSearch(e.target.value)}
-            className="input-field pl-9" placeholder="Search by name, variant, author…" />
-        </div>
+      <div className="flex items-center justify-between gap-3 flex-wrap">
         <select value={sort} onChange={(e) => setSort(e.target.value)} className="select-field w-auto text-xs">
           <option value="name">Sort: Name A–Z</option>
           <option value="qty_desc">Sort: Qty ↓ High</option>
@@ -252,49 +395,27 @@ function CatalogTab({ items, isSuperAdmin, onEdit, onAdjust }) {
           <option value="price_desc">Sort: Price ↓</option>
         </select>
         {isSuperAdmin && (
-          <button onClick={() => setShowAdd(true)} className="btn-primary text-sm px-4 shrink-0">
-            + Add Product
-          </button>
+          <button onClick={() => setShowAdd(true)} className="btn-primary text-sm px-4 shrink-0">+ Add Product</button>
         )}
       </div>
 
-      {/* Category filter chips */}
-      <div className="flex gap-2 flex-wrap">
-        {Object.keys(CAT_GROUPS).map((g) => (
-          <button key={g} onClick={() => setCatGrp(g)}
-            className={`px-4 py-1.5 rounded-pill text-xs font-body font-semibold border transition-all
-              ${catGrp === g ? 'bg-primary text-white border-primary shadow-sm' : 'bg-white border-border-lt text-ink-3 hover:border-border-blue'}`}>
-            {g === 'All' ? 'All Categories' : g}
-          </button>
-        ))}
-      </div>
-
-      {/* Product table / grid */}
       {filtered.length === 0 ? (
-        <div className="card text-center py-16 border-dashed">
-          <p className="text-3xl mb-3">📦</p>
-          <p className="text-ink-3 text-sm">{active.length === 0 ? 'No products yet.' : 'No products match your filters.'}</p>
-          {isSuperAdmin && active.length === 0 && (
-            <button onClick={() => setShowAdd(true)} className="btn-primary text-sm mt-4 inline-flex">+ Add First Product</button>
-          )}
+        <div className="card text-center py-10 border-dashed">
+          <p className="text-ink-3 text-sm">No variants match this filter.</p>
         </div>
       ) : (
-        /* Table-style layout */
         <div className="card overflow-hidden p-0">
-          {/* Header row */}
-          <div className="hidden sm:grid grid-cols-[2fr_1fr_80px_80px_90px_140px] gap-3 px-4 py-2.5 bg-slate-50 border-b border-border-lt text-xs font-semibold text-ink-3 uppercase tracking-wide">
-            <span>Product</span><span>Category</span>
+          <div className="hidden sm:grid grid-cols-[2fr_80px_80px_90px_140px] gap-3 px-4 py-2.5 bg-slate-50 border-b border-border-lt text-xs font-semibold text-ink-3 uppercase tracking-wide">
+            <span>Variant</span>
             <span className="text-center">Qty</span>
             <span className="text-right">Price</span>
             <span className="text-right">Value</span>
             <span />
           </div>
-
-          {filtered.map((item, idx) => {
-            const isLow = item.qty > 0 && item.qty <= (item.lowStockThreshold || 5)
+          {filtered.map(item => {
+            const isLow = item.qty > 0 && item.qty <= (item.lowStockThreshold||5)
             const isOut = item.qty === 0
-            const value = item.qty * (item.sellingPrice || 0)
-
+            const value = item.qty * (item.sellingPrice||0)
             return (
               <div key={item.id}
                 onClick={() => isSuperAdmin && setEditItem(item)}
@@ -302,55 +423,50 @@ function CatalogTab({ items, isSuperAdmin, onEdit, onAdjust }) {
                   ${isSuperAdmin ? 'cursor-pointer' : ''}
                   ${isOut ? 'bg-red-50/40' : isLow ? 'bg-amber-50/40' : ''}`}>
 
-                {/* Mobile layout */}
-                <div className="sm:hidden flex items-start gap-3">
-                  <div className={`w-10 h-10 rounded-xl flex items-center justify-center text-xl shrink-0
-                    ${item.category==='Book'?'bg-violet-100':CATEGORIES.APPAREL.includes(item.category)?'bg-blue-100':'bg-sky-100'}`}>
-                    {CAT_ICON[item.category === 'Book' ? 'Books' : CATEGORIES.APPAREL.includes(item.category) ? 'Apparel' : 'Accessories'] || '📦'}
-                  </div>
+                {/* Mobile */}
+                <div className="sm:hidden flex items-center gap-3">
+                  <div className={`w-9 h-9 rounded-xl ${meta.iconBg} flex items-center justify-center text-lg shrink-0`}>{meta.icon}</div>
                   <div className="flex-1 min-w-0">
-                    <p className="text-ink font-semibold text-sm">{item.name}</p>
-                    <p className="text-ink-3 text-xs">{item.category}{item.subCategory ? ` · ${item.subCategory}` : ''}</p>
-                    <div className="flex items-center gap-3 mt-1.5 flex-wrap">
+                    <p className="text-ink font-semibold text-sm">{item.subVariant || item.name}</p>
+                    <div className="flex items-center gap-2 mt-1 flex-wrap">
                       <span className={`badge text-xs ${isOut ? 'badge-red' : isLow ? 'badge-amber' : 'badge-green'}`}>
-                        {isOut ? 'Out of Stock' : `${item.qty} units${isLow ? ' ⚠' : ''}`}
+                        {isOut ? 'Out' : `${item.qty} units${isLow ? ' ⚠' : ''}`}
                       </span>
                       <span className="text-ink-3 text-xs">{fmt.currency(item.sellingPrice)}</span>
-                      <span className="text-primary text-xs font-semibold">Value: {fmt.currency(value)}</span>
                     </div>
                   </div>
                   {isSuperAdmin && (
                     <div className="flex gap-1 shrink-0" onClick={e => e.stopPropagation()}>
                       <button onClick={() => onAdjust(item)} className="btn-ghost text-xs px-2 py-1 min-h-0 h-7 text-warning">±</button>
-                      <button onClick={() => setPriceItem(item)} className="btn-ghost text-xs px-2 py-1 min-h-0 h-7 text-primary" title="Edit price">₹✏</button>
+                      <button onClick={() => setPriceItem(item)} className="btn-ghost text-xs px-2 py-1 min-h-0 h-7 text-primary">₹</button>
                     </div>
                   )}
                 </div>
 
-                {/* Desktop table row */}
-                <div className="hidden sm:grid grid-cols-[2fr_1fr_80px_80px_90px_140px] gap-3 items-center">
-                  <div className="min-w-0">
-                    <p className={`font-semibold text-sm truncate ${item.status === 'inactive' ? 'text-ink-4 line-through' : 'text-ink'}`}>{item.name}</p>
-                    {item.subVariant && <p className="text-ink-4 text-xs">{item.subVariant}</p>}
-                    {item.author && <p className="text-ink-4 text-xs italic">{item.author}</p>}
-                  </div>
-                  <div>
-                    <span className="text-ink-3 text-xs capitalize">{resolvedGroup(item) || item.category || '—'}</span>
-                    {item.status !== 'active' && <span className={`badge text-xs ml-1 capitalize ${item.status === 'inactive' ? 'badge-gray' : 'badge-amber'}`}>{item.status}</span>}
+                {/* Desktop */}
+                <div className="hidden sm:grid grid-cols-[2fr_80px_80px_90px_140px] gap-3 items-center">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <div className={`w-8 h-8 rounded-lg ${meta.iconBg} flex items-center justify-center text-base shrink-0`}>{meta.icon}</div>
+                    <div className="min-w-0">
+                      <p className={`font-semibold text-sm truncate ${item.status==='inactive' ? 'text-ink-4 line-through' : 'text-ink'}`}>
+                        {item.subVariant || item.name}
+                      </p>
+                      {item.status !== 'active' && (
+                        <span className={`badge text-xs capitalize ${item.status==='inactive' ? 'badge-gray' : 'badge-amber'}`}>{item.status}</span>
+                      )}
+                    </div>
                   </div>
                   <div className="text-center">
                     <span className={`badge text-xs ${isOut ? 'badge-red' : isLow ? 'badge-amber' : 'badge-green'}`}>
                       {isOut ? '0' : item.qty}{isLow && !isOut ? ' ⚠' : ''}
                     </span>
                   </div>
-                  <div className="text-right">
-                    <div className="flex items-center justify-end gap-1">
-                      <p className="text-ink font-semibold text-sm">{fmt.currency(item.sellingPrice)}</p>
-                      {isSuperAdmin && (
-                        <button onClick={(e) => { e.stopPropagation(); setPriceItem(item) }} title="Edit price & history"
-                          className="text-ink-4 hover:text-primary transition-colors text-xs leading-none opacity-60 hover:opacity-100">✏</button>
-                      )}
-                    </div>
+                  <div className="text-right flex items-center justify-end gap-1">
+                    <p className="text-ink font-semibold text-sm">{fmt.currency(item.sellingPrice)}</p>
+                    {isSuperAdmin && (
+                      <button onClick={(e) => { e.stopPropagation(); setPriceItem(item) }}
+                        className="text-ink-4 hover:text-primary text-xs opacity-60 hover:opacity-100">✏</button>
+                    )}
                   </div>
                   <div className="text-right">
                     <p className="text-primary font-semibold text-sm">{fmt.currency(value)}</p>
@@ -358,23 +474,17 @@ function CatalogTab({ items, isSuperAdmin, onEdit, onAdjust }) {
                   <div className="flex gap-1 justify-end flex-wrap" onClick={e => e.stopPropagation()}>
                     {isSuperAdmin && (
                       <>
-                        <button onClick={() => onAdjust(item)} title="Adjust stock"
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-100 transition-all h-7">
-                          ± Adj
+                        <button onClick={() => onAdjust(item)}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-100 h-7">± Adj</button>
+                        <button onClick={() => setPriceItem(item)}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 h-7">₹ Price</button>
+                        <button onClick={() => handleToggleActive(item)}
+                          className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-semibold border h-7
+                            ${item.status==='inactive' ? 'bg-green-50 text-green-700 border-green-200' : 'bg-slate-50 text-slate-400 border-slate-200'}`}>
+                          {item.status==='inactive' ? '✓ On' : '⊘ Off'}
                         </button>
-                        <button onClick={() => setPriceItem(item)} title="Edit price & history"
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 transition-all h-7">
-                          ₹ Price
-                        </button>
-                        <button onClick={() => handleToggleActive(item)} title={item.status === 'inactive' ? 'Mark active' : 'Mark inactive'}
-                          className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-semibold border transition-all h-7
-                            ${item.status === 'inactive' ? 'bg-green-50 text-green-700 border-green-200 hover:bg-green-100' : 'bg-slate-50 text-slate-400 border-slate-200 hover:bg-slate-100'}`}>
-                          {item.status === 'inactive' ? '✓ On' : '⊘ Off'}
-                        </button>
-                        <button onClick={() => setConfirmDel(item)} title="Delete"
-                          className="inline-flex items-center px-2 py-1 rounded-lg text-xs font-semibold bg-red-50 text-red-600 border border-red-200 hover:bg-red-100 transition-all h-7">
-                          🗑
-                        </button>
+                        <button onClick={() => setConfirmDel(item)}
+                          className="inline-flex items-center px-2 py-1 rounded-lg text-xs font-semibold bg-red-50 text-red-600 border border-red-200 hover:bg-red-100 h-7">🗑</button>
                       </>
                     )}
                   </div>
@@ -384,31 +494,7 @@ function CatalogTab({ items, isSuperAdmin, onEdit, onAdjust }) {
           })}
         </div>
       )}
-
-      <AddItemModal isOpen={showAdd || !!editItem} onClose={() => { setShowAdd(false); setEditItem(null) }} editItem={editItem} />
-
-      {priceItem && (
-        <PriceEditPanel
-          item={priceItem}
-          onClose={() => setPriceItem(null)}
-          onFullEdit={() => { setEditItem(priceItem); setPriceItem(null) }}
-        />
-      )}
-
-      {/* Delete confirmation */}
-      {confirmDel && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-ink/40 backdrop-blur-sm">
-          <div className="bg-white rounded-modal shadow-modal border border-border-lt p-6 w-full max-w-sm animate-slide-up">
-            <h3 className="font-semibold text-ink text-base mb-1">Delete "{confirmDel.name}"?</h3>
-            <p className="text-ink-3 text-sm mb-1">This removes it from inventory and sales permanently.</p>
-            <p className="text-ink-4 text-xs mb-4">Debtor ledger entries referencing this item are <strong>not</strong> affected.</p>
-            <div className="flex gap-3">
-              <button onClick={() => setConfirmDel(null)} className="btn-secondary flex-1">Cancel</button>
-              <button onClick={() => handleDelete(confirmDel)} className="btn-danger flex-1">Delete</button>
-            </div>
-          </div>
-        </div>
-      )}
+      {Modals}
     </div>
   )
 }
